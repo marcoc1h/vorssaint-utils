@@ -21,6 +21,7 @@ enum PrometheeSessionTests {
         selection(suite, folder)
         unreadable(suite, folder)
         service(suite, folder)
+        precision(suite, folder)
     }
 
     private static func elapsed(_ suite: TestSuite, _ folder: URL) {
@@ -143,7 +144,7 @@ enum PrometheeSessionTests {
         exec(suite, db, "UPDATE sessions SET pause_started_at = NULL, total_pause_ms = 40000;")
         suite.expect(wait(5) { running() != nil }, "a resume made in Promethee starts it again")
         let expected = Date().timeIntervalSince1970 - Double(start) / 1000 - 40
-        suite.expectClose(running() ?? 0, expected, "elapsed time after a resume", tol: 1.5)
+        suite.expectClose(running() ?? 0, expected, "elapsed time after a resume", tol: 1)
 
         exec(suite, db, "UPDATE sessions SET ended_at = \(start + 90_000);")
         suite.expect(wait(5) { service.state == .noSession }, "ending the session clears it")
@@ -154,6 +155,59 @@ enum PrometheeSessionTests {
         exec(suite, db, "UPDATE sessions SET task = 'Later';")
         _ = wait(0.5) { false }
         suite.expect(service.state == .noSession, "nothing is published after a stop")
+    }
+
+    /// The clock the island shows, against the session's true time and the
+    /// whole seconds Promethee shows, sampled through a pause and a resume.
+    private static func precision(_ suite: TestSuite, _ folder: URL) {
+        let path = folder.appendingPathComponent("precision.db").path
+        let db = open(path)
+        defer { sqlite3_close(db) }
+        func now() -> Double { Date().timeIntervalSince1970 }
+        // Starts just short of a whole second, the hardest place to pause.
+        let start = Int64(now() * 1000) - 3_597_900
+        exec(suite, db, "PRAGMA journal_mode = WAL;" + schema
+            + "INSERT INTO sessions (id, started_at) VALUES ('a', \(start));")
+        let service = PrometheeSessionService(database: path, fallback: 3600, appIsRunning: { true })
+        service.start()
+        defer { service.stop() }
+        var pausedAt: Double?
+        var pausedFor = 0.0
+        func sample(_ seconds: Double) -> (time: Double, whole: Int, samples: Int) {
+            var worst = (time: 0.0, whole: 0, samples: 0)
+            let end = now() + seconds
+            while now() < end {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                let truth = (pausedAt ?? now()) - Double(start) / 1000 - pausedFor
+                guard let shown = NotchPrometheeSupport.Reading(service.state) else { continue }
+                let parts = NotchPrometheeSupport.clockText(shown.elapsed).split(separator: ":").compactMap { Int($0) }
+                let clock = parts.reduce(0) { $0 * 60 + $1 }
+                worst = (max(worst.time, abs(truth - Double(clock))), max(worst.whole, abs(Int(truth) - clock)),
+                         worst.samples + 1)
+            }
+            return worst
+        }
+        func check(_ gap: (time: Double, whole: Int, samples: Int), _ when: String) {
+            suite.expect(gap.samples > 20 && gap.time <= 1 && gap.whole <= 1,
+                         "the shown clock stays within a second \(when): \(gap)")
+        }
+        suite.expect(wait(5) { service.state != .noSession }, "the session is found")
+        check(sample(3), "while running, past the hour")
+
+        let pause = Int64(now() * 1000)
+        pausedAt = Double(pause) / 1000
+        exec(suite, db, "UPDATE sessions SET pause_started_at = \(pause);")
+        check(sample(1.2), "through a pause")
+        suite.expect(NotchPrometheeSupport.Reading(service.state)?.paused == true, "the pause was seen")
+
+        let resumed = Int64(now() * 1000)
+        exec(suite, db, "UPDATE sessions SET pause_started_at = NULL, total_pause_ms = \(resumed - pause);")
+        pausedFor = Double(resumed - pause) / 1000
+        pausedAt = nil
+        // Until the change is read, the clock may trail by that moment more,
+        // yet by no more than one of the seconds Promethee shows.
+        suite.expect(sample(0.5).whole <= 1, "resuming never leaves the clock two seconds behind")
+        check(sample(2.2), "after a resume")
     }
 
     private static func wait(_ seconds: TimeInterval, until condition: () -> Bool) -> Bool {

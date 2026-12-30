@@ -87,6 +87,10 @@ final class PrometheeSessionService: ObservableObject {
     }
 
     private func apply(_ session: PrometheeSession?) {
+        if session != self.session {
+            clock?.invalidate()
+            clock = nil
+        }
         self.session = session
         updateState()
         let ticks = session != nil && session?.pauseStarted == nil
@@ -94,15 +98,31 @@ final class PrometheeSessionService: ObservableObject {
             clock?.invalidate()
             clock = nil
         } else if clock == nil {
-            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.updateState() }
-            timer.tolerance = 0.1
-            RunLoop.main.add(timer, forMode: .common)
-            clock = timer
+            scheduleTick()
         }
     }
 
+    /// One timer per second of the session, each set from the current time,
+    /// so neither a late tick nor hours of clock drift add up. It fires a
+    /// moment early and reads the clock that much ahead: like Promethee, the
+    /// island shows whole seconds passed, and never one more than a second old.
+    private func scheduleTick() {
+        guard case .running(let elapsed, _) = session?.state(at: Date().addingTimeInterval(Self.lead)) else { return }
+        // The margin keeps the read past the whole second.
+        let wait = 1 - elapsed.truncatingRemainder(dividingBy: 1) + 0.005
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
+            self?.updateState()
+            self?.scheduleTick()
+        }
+        timer.tolerance = 0
+        RunLoop.main.add(timer, forMode: .common)
+        clock = timer
+    }
+
+    private static let lead: TimeInterval = 0.05
+
     private func updateState() {
-        let next = session?.state(at: Date()) ?? .noSession
+        let next = session?.state(at: Date().addingTimeInterval(Self.lead)) ?? .noSession
         if next != state { state = next }
     }
 

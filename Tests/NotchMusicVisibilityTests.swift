@@ -95,6 +95,11 @@ enum NotchMusicVisibilityTests {
         var downloadName: String?
         var hasAgentActivity = false
         var hasKeepAwakeActivity = false
+        var hasPrometheeActivity = false
+        var prometheeElapsed: TimeInterval = 0
+        func prometheeStripWing(in geometry: NotchGeometry) -> CGFloat {
+            NotchPrometheeSupport.stripWing(elapsed: prometheeElapsed, in: geometry)
+        }
         var awaitsTrackNotice = false
         var timerStripWing: CGFloat = 44
         func timerStripWing(for companion: NotchCompactActivity?, in geometry: NotchGeometry) -> CGFloat { timerStripWing }
@@ -423,6 +428,22 @@ enum NotchMusicVisibilityTests {
                         showsDownloads: false, wing: service.keepAwakeStripWing)
                      && service.surfaceSize == service.compactActivityGeometry.compactActivitySize,
                      "a running Keep Awake session takes the timer's wings in the closed island")
+        let roomless = service.geometry
+        service.geometry = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1470, height: 956), safeAreaTop: 32,
+                                         cameraWidth: 180, menuBarHeight: 32, compactSideRoom: 100)
+        service.hasPrometheeActivity = true
+        let camera = service.geometry.cameraWidth
+        suite.expect(service.compactActivity == .promethee && service.surfaceSize.width == camera + 112,
+                     "a Promethee session outranks Keep Awake and unfolds a 56-point wing on each side")
+        service.prometheeElapsed = 3600
+        suite.expect(service.surfaceSize.width > camera + 112 && service.surfaceSize.width <= camera + 160,
+                     "an hour's clock widens the wings, within the agents' range")
+        service.hasPrometheeActivity = false
+        service.hasKeepAwakeActivity = false
+        suite.expect(service.compactActivity == nil && service.surfaceSize.width <= camera + 88,
+                     "without a session the island rests again")
+        service.geometry = roomless
+        service.hasKeepAwakeActivity = true
         service.geometry = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1470, height: 956), safeAreaTop: 32,
                                          cameraWidth: 180, menuBarHeight: 32, compactSideRoom: 100)
         service.calendarStripWing = 66

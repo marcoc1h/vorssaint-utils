@@ -161,6 +161,13 @@ final class NotchService: ObservableObject {
     /// A compact notice stays drawn while the island closes around it.
     @Published private(set) var departingNotice: NotchNotice?
     @Published private(set) var departingMusic: NotchCompactMusicSnapshot?
+    /// The Promethee strip is fading out, ahead of the wings folding.
+    @Published private(set) var prometheeDeparting = false
+    private var prometheeShown = false
+    private var prometheeDepartureWork: DispatchWorkItem?
+    private var lastPrometheeElapsed: TimeInterval = 0
+    /// The next refresh unfolds the resting island for the Promethee strip.
+    private var prometheeArrives = false
     /// The compact track on screen when a new song arrives, kept while the
     /// song's notice waits for playback to settle, so the notice rather than
     /// the strip is where the new song first appears.
@@ -622,6 +629,8 @@ final class NotchService: ObservableObject {
         NotchKeepAwakeSupport.showsActivity() && KeepAwakeManager.shared.isActive
     }
 
+    var hasPrometheeActivity: Bool { prometheeShown }
+
     var compactActivity: NotchCompactActivity? {
         // A new song waiting for its notice is not drawn yet.
         activitySelection.current(available: awaitsTrackNotice ? compactActivities.filter { $0 != .music } : compactActivities)
@@ -630,7 +639,8 @@ final class NotchService: ObservableObject {
     var compactActivities: [NotchCompactActivity] {
         NotchSupport.compactActivities(timer: hasTimerActivity, watch: hasWatchActivity, downloads: hasDownloadActivity,
                                       agents: hasAgentActivity, calendar: hasCalendarActivity,
-                                      music: hasMusicActivity, keepAwake: hasKeepAwakeActivity)
+                                      promethee: hasPrometheeActivity, music: hasMusicActivity,
+                                      keepAwake: hasKeepAwakeActivity)
     }
 
     var showsCompactActivityPicker: Bool {
@@ -755,6 +765,7 @@ final class NotchService: ObservableObject {
             let showsJoin = calendarStripShowsJoin
             let wing = calendarStripWing(for: companion, in: geometry, showsJoin: showsJoin)
             return geometry.compactCalendarGeometry(wing: wing, paired: companion != nil, showsJoin: showsJoin)
+        case .promethee: return geometry.compactAgentGeometry(wing: prometheeStripWing(in: geometry))
         // Its reading is a countdown like the timer's, so it takes the timer's wings.
         case .keepAwake: return geometry.compactTimerGeometry(showsDownloads: false, wing: keepAwakeStripWing(in: geometry))
         default: return geometry
@@ -778,6 +789,15 @@ final class NotchService: ObservableObject {
     private func keepAwakeStripWing(in geometry: NotchGeometry) -> CGFloat {
         NotchKeepAwakeSupport.stripWing(until: KeepAwakeManager.shared.endDate, now: Date(),
                                         locale: Locale(identifier: L10n.shared.language.rawValue), in: geometry)
+    }
+
+    private func prometheeStripWing(in geometry: NotchGeometry) -> CGFloat {
+        NotchPrometheeSupport.stripWing(elapsed: prometheeElapsed, in: geometry)
+    }
+
+    /// The session's clock, and its last one while the strip leaves.
+    private var prometheeElapsed: TimeInterval {
+        NotchPrometheeSupport.Reading(PrometheeSessionService.shared.state)?.elapsed ?? lastPrometheeElapsed
     }
 
     private var calendarStripShowsJoin: Bool {
@@ -1211,6 +1231,7 @@ final class NotchService: ObservableObject {
         case .watch:
             let watch = NotchWatchService.shared
             return layout.watchSurface(reading: watch.headline, thumbnail: watch.showsThumbnail, geometry: geometry)
+        case .promethee: return layout.prometheeSurface(elapsed: prometheeElapsed, geometry: geometry)
         case .keepAwake:
             let reading = KeepAwakeManager.shared.endDate.map {
                 NotchKeepAwakeSupport.compactText(until: $0, now: Date(), locale: Locale(identifier: language.rawValue))
@@ -1279,6 +1300,7 @@ final class NotchService: ObservableObject {
         // Paused while the island is away, the section still stops at once
         // when it is turned off.
         if !NotchAgentSupport.isEnabled() { AgentUsageService.shared.stop() }
+        if !NotchPrometheeSupport.showsActivity() { PrometheeSessionService.shared.stop() }
         guard !suspended else {
             if session.canRunTimer { NotchTimerService.shared.syncWithPreferences() }
             else { NotchTimerService.shared.suspend() }
@@ -1295,6 +1317,7 @@ final class NotchService: ObservableObject {
         NotchNotificationService.shared.syncWithPreferences()
         NotchAudioLevelService.shared.syncWithPreferences()
         AgentUsageService.shared.syncWithPreferences()
+        if NotchPrometheeSupport.showsActivity() { PrometheeSessionService.shared.start() }
         followsPointer = displayPreference == .pointer || displayPreference == .all
         showsOnAllDisplays = displayPreference == .all
         updateFullscreenDisplays()
@@ -1307,6 +1330,7 @@ final class NotchService: ObservableObject {
         let signature = NotchEvent.allCases.map { String(NotchSupport.routes($0)) }.joined()
             + NotchSupport.idleContent().rawValue + String(NotchSupport.watchesMusicActivity())
             + String(NotchKeepAwakeSupport.showsActivity())
+            + String(NotchPrometheeSupport.showsActivity())
             + modules.map(\.rawValue).joined()
             + String(AppFeature.fanControl.isAvailable)
             + String(NotchSupport.routesShelf()) + String(NotchSupport.revealsShelfDrag())
@@ -1385,6 +1409,7 @@ final class NotchService: ObservableObject {
         NotchLyricsService.shared.stop()
         NotchFileToolsService.shared.stop()
         AgentUsageService.shared.stop()
+        PrometheeSessionService.shared.stop()
         guard running else { return }
         running = false
         NotchTimerService.shared.stop()
@@ -1453,6 +1478,10 @@ final class NotchService: ObservableObject {
         NotchCalendarService.shared.stop()
         NotchNotificationService.shared.stop()
         AgentUsageService.shared.pause()
+        PrometheeSessionService.shared.stop()
+        prometheeDepartureWork?.cancel(); prometheeDepartureWork = nil
+        prometheeShown = false
+        prometheeDeparting = false
         settingsSignature = ""
         expanded = false
         peeking = false
@@ -2851,13 +2880,49 @@ final class NotchService: ObservableObject {
         presentedMusic = shown
     }
 
+    /// Brings the Promethee strip in as a session appears, and out as it ends,
+    /// Promethee quits or the strip is turned off.
+    private func syncPrometheeActivity() {
+        let live = NotchPrometheeSupport.showsActivity() && PrometheeSessionService.shared.state != .noSession
+        guard live != (prometheeShown && !prometheeDeparting) else { return }
+        prometheeDepartureWork?.cancel(); prometheeDepartureWork = nil
+        if live {
+            prometheeArrives = compactActivity == nil
+            prometheeShown = true
+            prometheeDeparting = false
+        } else if compactActivityIsVisible, compactActivity == .promethee, panel?.isVisible == true {
+            prometheeDeparting = true
+            let work = DispatchWorkItem { [weak self] in self?.finishPrometheeDeparture() }
+            prometheeDepartureWork = work
+            let fade = NotchPrometheeSupport.departureFade(
+                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            DispatchQueue.main.asyncAfter(deadline: .now() + fade, execute: work)
+            return
+        } else {
+            prometheeShown = false
+        }
+        syncMenuSpaceMonitoring()
+        objectWillChange.send()
+        refreshPresentation()
+    }
+
+    private func finishPrometheeDeparture() {
+        prometheeDepartureWork = nil
+        prometheeShown = false
+        prometheeDeparting = false
+        syncMenuSpaceMonitoring()
+        refreshPresentation()
+    }
+
     func refreshPresentation(animated: Bool = true, transitionContent: NotchContentTransition = .none) {
         // A notice with a new reading, or the music strip naming its song,
         // fits its new width in place.
         let fitsInPlace = noticeFitsInPlace && notice != nil && !noticeExpanded
             || musicStripFitsInPlace && compactMusicIsVisible
+            || prometheeArrives && compactActivityIsVisible && compactActivity == .promethee
         noticeFitsInPlace = false
         musicStripFitsInPlace = false
+        prometheeArrives = false
         // SwiftUI reports no exit from a view it removes, so whatever takes
         // the strip's place ends the part under the pointer. A name and a held
         // song stay through a notice or an opening while the pointer does, and
@@ -4970,6 +5035,18 @@ final class NotchService: ObservableObject {
                     self?.refreshPresentation()
                 }.store(in: &subscriptions)
         }
+        if NotchPrometheeSupport.showsActivity() {
+            PrometheeSessionService.shared.$state.compactMap(NotchPrometheeSupport.Reading.init)
+                .sink { [weak self] in self?.lastPrometheeElapsed = $0.elapsed }
+                .store(in: &subscriptions)
+            // The strip follows the clock itself; the island only needs to
+            // know that a session appeared or went away.
+            PrometheeSessionService.shared.$state.map { $0 != .noSession }.removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.syncPrometheeActivity() }
+                .store(in: &subscriptions)
+        }
+        syncPrometheeActivity()
         if NotchSupport.routes(.agents) {
             AgentUsageService.shared.events.receive(on: DispatchQueue.main)
                 .sink { [weak self] in self?.showAgentEvent($0) }

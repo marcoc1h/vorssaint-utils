@@ -838,7 +838,7 @@ enum NotchMusicStripLayout {
 }
 
 enum NotchCompactActivity: String, Identifiable {
-    case timer, watch, downloads, agents, calendar, music, keepAwake
+    case timer, watch, downloads, agents, calendar, promethee, music, keepAwake
 
     var id: String { rawValue }
 
@@ -850,11 +850,13 @@ enum NotchCompactActivity: String, Identifiable {
         case .agents: return FeatureStrings.notchAgents(language).title
         case .calendar: return FeatureStrings.notchCalendar(language).title
         case .music: return FeatureStrings.notch(language).music
+        case .promethee: return "Promethee"
         case .keepAwake: return Strings.localized(language).keepAwakeTitle
         }
     }
 
-    /// Keep Awake has no page of its own: its tile is on Controls.
+    /// Keep Awake has no page of its own: its tile is on Controls. Promethee
+    /// has none yet either, so it opens the same page.
     var module: NotchModule {
         switch self {
         case .timer: return .timer
@@ -863,12 +865,16 @@ enum NotchCompactActivity: String, Identifiable {
         case .agents: return .agents
         case .calendar: return .calendar
         case .music: return .music
-        case .keepAwake: return .controls
+        case .promethee, .keepAwake: return .controls
         }
     }
 
     var symbol: String {
-        self == .keepAwake ? NotchControlItem.keepAwake.symbol : module.symbol
+        switch self {
+        case .promethee: return "flame"
+        case .keepAwake: return NotchControlItem.keepAwake.symbol
+        default: return module.symbol
+        }
     }
 }
 
@@ -1178,6 +1184,13 @@ enum NotchCapsuleLayout {
         let right = reading.map { width(NotchAgentSupport.readingShape($0), font: readingFont) }
             ?? NotchKeepAwakeSupport.symbolWidth(NotchKeepAwakeSupport.openSymbol, size: readingFont.pointSize) + air
         return surface(content: cup + spacing + right, maximum: Maximum.activity, geometry: geometry)
+    }
+
+    /// A Promethee session: its logo and state, then its clock.
+    static func prometheeSurface(elapsed: TimeInterval, geometry: NotchGeometry) -> CGSize {
+        let mark = NotchPrometheeSupport.logoSide + NotchPrometheeSupport.markSpacing + NotchPrometheeSupport.pausedSide
+        let clock = NotchAgentSupport.readingShape(NotchPrometheeSupport.clockText(elapsed))
+        return surface(content: mark + spacing + width(clock, font: readingFont), maximum: Maximum.activity, geometry: geometry)
     }
 
     /// Working agents' marks and the reading the person chose.
@@ -1817,12 +1830,14 @@ enum NotchSupport {
 
     /// Keep Awake comes last: a session can run all day, even more than
     /// music plays, and it only says that the Mac stays awake. A watch
-    /// follows the timer: the person started both and is waiting on them.
+    /// follows the timer: the person started both and is waiting on them. A
+    /// Promethee session lasts longer than those, but music must not hide it.
     static func compactActivities(timer: Bool, watch: Bool = false, downloads: Bool, agents: Bool,
-                                  calendar: Bool, music: Bool, keepAwake: Bool = false) -> [NotchCompactActivity] {
+                                  calendar: Bool, promethee: Bool = false, music: Bool,
+                                  keepAwake: Bool = false) -> [NotchCompactActivity] {
         let candidates: [(Bool, NotchCompactActivity)] = [
             (timer, .timer), (watch, .watch), (downloads, .downloads), (agents, .agents),
-            (calendar, .calendar), (music, .music), (keepAwake, .keepAwake)
+            (calendar, .calendar), (promethee, .promethee), (music, .music), (keepAwake, .keepAwake)
         ]
         return candidates.compactMap { $0.0 ? $0.1 : nil }
     }
