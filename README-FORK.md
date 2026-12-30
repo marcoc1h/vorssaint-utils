@@ -11,7 +11,8 @@ The fork will add a **Promethee** module to the Dynamic Island, to replace the f
 
 Planned for V1 (nothing is implemented yet):
 
-- live session time in the closed island;
+- live session time and the Promethee logo in the closed island;
+- pause and resume from the open island;
 - a task list that can be ticked off from the open island.
 
 Pomodoro support is planned for V2. The feasibility study and the plan are in
