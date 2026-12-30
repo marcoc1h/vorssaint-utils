@@ -87,6 +87,10 @@ final class PrometheeSessionService: ObservableObject {
     }
 
     private func apply(_ session: PrometheeSession?) {
+        if session != self.session {
+            clock?.invalidate()
+            clock = nil
+        }
         self.session = session
         updateState()
         let ticks = session != nil && session?.pauseStarted == nil
@@ -94,7 +98,12 @@ final class PrometheeSessionService: ObservableObject {
             clock?.invalidate()
             clock = nil
         } else if clock == nil {
-            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.updateState() }
+            // Ticks just after each whole second of the session, so a late
+            // tick never skips or repeats one.
+            var elapsed: TimeInterval = 0
+            if case .running(let seconds, _) = state { elapsed = seconds }
+            let next = Date().addingTimeInterval(1.02 - elapsed.truncatingRemainder(dividingBy: 1))
+            let timer = Timer(fire: next, interval: 1, repeats: true) { [weak self] _ in self?.updateState() }
             timer.tolerance = 0.1
             RunLoop.main.add(timer, forMode: .common)
             clock = timer

@@ -278,6 +278,7 @@ enum NotchPresentationRefreshContract {
         var presentedMusic: NotchCompactMusicSnapshot?
         var heldMusic: NotchCompactMusicSnapshot?
         var departingMusic: NotchCompactMusicSnapshot?
+        var prometheeArrives = false
         var musicDepartureWork: DispatchWorkItem?
         var noticeExpanded = false
         var notice: NotchNotice?, departingNotice: NotchNotice?
