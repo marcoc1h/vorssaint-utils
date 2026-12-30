@@ -30,6 +30,16 @@ enum PrometheeStripTests {
         suite.expect(Support.Reading(.running(elapsed: 5, title: "x")) == .init(elapsed: 5, paused: false)
                      && Support.Reading(.paused(elapsed: 5, title: nil)) == .init(elapsed: 5, paused: true),
                      "a session shows its clock and whether it is paused")
+        suite.expect(Support.arrivalDelay(reduceMotion: true) == 0 && Support.departureFade(reduceMotion: true) == 0.2
+                     && Support.arrivalDelay(reduceMotion: false) == 0.1 && Support.departureFade(reduceMotion: false) == 0.16,
+                     "reduced motion keeps plain fades")
+        for (room, inset) in [(200, 18.08), (44, 16)] as [(CGFloat, CGFloat)] {
+            let strip = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1470, height: 956), safeAreaTop: 32,
+                                      cameraWidth: 185, menuBarHeight: 32, compactSideRoom: room)
+                .compactAgentGeometry(wing: Support.wing)
+            suite.expectClose(Double(Support.leadingInset(in: strip)), Double(inset),
+                              "the logo sits 12 points past the shoulder, or closer in a short wing", tol: 0.01)
+        }
     }
 
     private static func gate(_ suite: TestSuite) {
@@ -64,7 +74,7 @@ enum PrometheeStripTests {
     enum NotchPrometheeSupport {
         static var on = true
         static func showsActivity() -> Bool { on }
-        static let departureFade = 0.02
+        static func departureFade(reduceMotion: Bool) -> TimeInterval { 0.02 }
     }
     final class PrometheeSessionService {
         static let shared = PrometheeSessionService()

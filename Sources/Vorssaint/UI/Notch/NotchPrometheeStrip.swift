@@ -33,7 +33,7 @@ struct NotchPrometheeStrip: View {
             Group {
                 if wing >= 28 { NotchPrometheeMark(paused: reading.paused, height: height) }
             }
-            .padding(.leading, Support.edgeInset)
+            .padding(.leading, Support.leadingInset(in: geometry))
             .frame(width: wing, height: height, alignment: .leading)
             Color.clear.frame(width: geometry.compactActivityCameraGap)
             Group {
@@ -43,7 +43,7 @@ struct NotchPrometheeStrip: View {
                         .minimumScaleFactor(0.6)
                 }
             }
-            .padding(.trailing, Support.edgeInset)
+            .padding(.trailing, Support.clockInset)
             .frame(width: wing, height: height, alignment: .trailing)
         }
         .frame(height: height)
@@ -87,6 +87,7 @@ private struct NotchPrometheeActivity<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @ObservedObject private var l10n = L10n.shared
     @State private var arrived = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let text = FeatureStrings.notchPromethee(l10n.language)
@@ -97,8 +98,8 @@ private struct NotchPrometheeActivity<Content: View>: View {
         .buttonStyle(.plain)
         .foregroundStyle(.white)
         .opacity(shown ? 1 : 0)
-        .animation(service.prometheeDeparting ? .easeIn(duration: Support.departureFade)
-            : .easeInOut(duration: Support.arrivalFade).delay(Support.arrivalDelay), value: shown)
+        .animation(service.prometheeDeparting ? .easeIn(duration: Support.departureFade(reduceMotion: reduceMotion))
+            : .easeInOut(duration: Support.arrivalFade).delay(Support.arrivalDelay(reduceMotion: reduceMotion)), value: shown)
         .onAppear { arrived = true }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Promethee, " + (reading.paused ? text.paused : text.running))

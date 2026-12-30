@@ -3703,7 +3703,7 @@ def main():
           + (ROOT / checks).read_text() + "\n#sourceLocation()\n")
 
     write("PrometheeStripBodies.swift",
-          "import Foundation\nextension PrometheeStripTests {\nfinal class Service: State {\n"
+          "import AppKit\nextension PrometheeStripTests {\nfinal class Service: State {\n"
           + "".join(declaration("Sources/Vorssaint/Services/Notch/NotchService.swift", prefix).replace("private func", "func", 1)
                     for prefix in ["    private func syncPrometheeActivity()", "    private func finishPrometheeDeparture()"])
           + "}\n}\n")

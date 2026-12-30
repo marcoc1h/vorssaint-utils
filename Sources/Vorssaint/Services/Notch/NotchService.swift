@@ -797,10 +797,7 @@ final class NotchService: ObservableObject {
 
     /// The session's clock, and its last one while the strip leaves.
     private var prometheeElapsed: TimeInterval {
-        if let reading = NotchPrometheeSupport.Reading(PrometheeSessionService.shared.state) {
-            lastPrometheeElapsed = reading.elapsed
-        }
-        return lastPrometheeElapsed
+        NotchPrometheeSupport.Reading(PrometheeSessionService.shared.state)?.elapsed ?? lastPrometheeElapsed
     }
 
     private var calendarStripShowsJoin: Bool {
@@ -2897,7 +2894,9 @@ final class NotchService: ObservableObject {
             prometheeDeparting = true
             let work = DispatchWorkItem { [weak self] in self?.finishPrometheeDeparture() }
             prometheeDepartureWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + NotchPrometheeSupport.departureFade, execute: work)
+            let fade = NotchPrometheeSupport.departureFade(
+                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            DispatchQueue.main.asyncAfter(deadline: .now() + fade, execute: work)
             return
         } else {
             prometheeShown = false
@@ -5037,6 +5036,9 @@ final class NotchService: ObservableObject {
                 }.store(in: &subscriptions)
         }
         if NotchPrometheeSupport.showsActivity() {
+            PrometheeSessionService.shared.$state.compactMap(NotchPrometheeSupport.Reading.init)
+                .sink { [weak self] in self?.lastPrometheeElapsed = $0.elapsed }
+                .store(in: &subscriptions)
             // The strip follows the clock itself; the island only needs to
             // know that a session appeared or went away.
             PrometheeSessionService.shared.$state.map { $0 != .noSession }.removeDuplicates()
