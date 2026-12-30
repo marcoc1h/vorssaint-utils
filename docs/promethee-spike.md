@@ -41,8 +41,9 @@ Session live : `ended_at IS NULL AND deleted = 0 AND parked_at IS NULL`, la plus
 
 L'île calcule le temps localement chaque seconde ; la base ne sert qu'à détecter les changements d'état.
 Sur une session en cours, base et MCP donnaient le même `started_at`, et 3668,3 s contre 3667 s pour deux
-lectures lancées ensemble (l'écart inclut le délai réseau). La session n'avait pas eu de pause : **les cas
-en pause, repris et après une longue pause restent à vérifier** pour le critère ±1 s.
+lectures lancées ensemble (l'écart inclut le délai réseau). Au lot 2, même accord à ±1 s sur une session
+reprise après 28 min de pause, et la formule redonne à ±1 s la durée enregistrée des 109 sessions terminées
+ayant eu une pause. **Reste à vérifier en direct : une session en pause, et `resumed_gap_ms`** (toujours nul ici).
 
 À respecter :
 
